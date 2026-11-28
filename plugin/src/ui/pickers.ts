@@ -137,7 +137,9 @@ export class Pickers {
     if (!el) return;
     const c = this.choices;
     const had = el.contains(this.focused()) ? this.focused()?.dataset.id : undefined;
-    setKids(el, c.agents.map((a) => {
+    const visible = c.agents.filter((a) => a.available !== false || a.id === c.backend);
+    const list = visible.length ? visible : c.agents;
+    setKids(el, list.map((a) => {
       const on = a.id === c.backend;
       return h(`button.mdd__agent${on ? ".mdd__agent--on" : ""}`, {
         type: "button", role: "radio", "aria-checked": String(on), tabindex: on ? "0" : "-1",

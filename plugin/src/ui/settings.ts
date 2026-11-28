@@ -124,7 +124,10 @@ export function settingsView(host: SettingsHost, o: SettingsDeps): { el: HTMLEle
       }
     }
     return section(t("common.agent"), t("settings.agent.desc"),
-      seg(t("common.agent"), BACKENDS.map((id) => ({ id, label: BACKEND_LABEL[id], title: sts?.find((x) => x.id === id && !x.available)?.reason })), b, (id) => void save({ backend: id as BackendId })),
+      seg(t("common.agent"), BACKENDS.map((id) => {
+        const st = sts?.find((x) => x.id === id);
+        return { id, label: BACKEND_LABEL[id], title: st && !st.available ? st.reason : undefined, ...(st ? { dot: st.available ? "ok" as const : "bad" as const } : {}) };
+      }), b, (id) => void save({ backend: id as BackendId })),
       hint(sts ? (cur?.available ? t("settings.agent.ready", { agent: cur.label }) : t("settings.agent.notReady", { agent: cur?.label ?? BACKEND_LABEL[b], reason: cur?.reason ?? t("health.notFound") })) : t("settings.agent.looking")),
       b === "custom" ? customEditor() : signIn(s),
       parts.length ? h("div.fields", null, ...parts) : null,

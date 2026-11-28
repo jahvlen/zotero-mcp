@@ -5,15 +5,22 @@ import { env, h, icon, setKids, svg } from "./dom.ts";
 import { PRIORITY } from "./health.ts";
 import type { Health } from "./health.ts";
 import { BACKENDS, BACKEND_LABEL, fixButton, mark, problem } from "./views.ts";
-import { t } from "../i18n.ts";
+import { diy, t } from "../i18n.ts";
 import type { Key } from "../i18n.ts";
 
-const ABOUT: Record<BackendId, { sub: Key; signIn: Key }> = {
+type TextRef = Key | (() => string);
+const textOf = (k: TextRef): string => (typeof k === "function" ? k() : t(k));
+
+const ABOUT: Record<BackendId, { sub: TextRef; signIn: TextRef }> = {
   custom: { sub: "welcome.custom.sub", signIn: "welcome.custom.signIn" },
   "claude-code": { sub: "welcome.claude.sub", signIn: "welcome.claude.signIn" },
   codex: { sub: "welcome.codex.sub", signIn: "welcome.codex.signIn" },
   pi: { sub: "welcome.pi.sub", signIn: "welcome.pi.signIn" },
   opencode: { sub: "welcome.opencode.sub", signIn: "welcome.opencode.signIn" },
+  antigravity: {
+    sub: () => diy("Google。使用 Antigravity CLI 并与桌面客户端实时同步。", "Google. Uses Antigravity CLI and syncs with the app."),
+    signIn: () => diy("安装 Antigravity CLI，然后运行 `agy acp --login`。", "Install Antigravity CLI and run `agy acp --login`."),
+  },
 };
 
 /** A tick that draws itself (the stroke grows from nothing). */
@@ -53,11 +60,11 @@ export function welcomeView(host: PanelHost, health: Health, o: Handlers): { el:
       const on = id === chosen;
       return h(`button.wcard${on ? ".wcard--on" : ""}`, { type: "button", role: "radio", "aria-checked": String(on), onclick: () => void pick(id) },
         h("span.wcard__dot", { "aria-hidden": "true" }),
-        h("span.wcard__tx", null, h("span.wcard__t", null, BACKEND_LABEL[id]), h("span.wcard__d", null, t(ABOUT[id].sub))),
+        h("span.wcard__tx", null, h("span.wcard__t", null, BACKEND_LABEL[id]), h("span.wcard__d", null, textOf(ABOUT[id].sub))),
         h(`span.wcard__st${s?.available ? ".wcard__st--ok" : ""}`, { title: s?.reason ?? "" }, h("span.wcard__led"), s?.available ? s.account || t("welcome.ready") : s?.reason ?? t("welcome.notSetUp")));
     }));
     const cur = status(chosen);
-    setKids(hint, cur && !cur.available ? t("welcome.thenRecheck", { signIn: t(ABOUT[chosen].signIn) }) : null);
+    setKids(hint, cur && !cur.available ? t("welcome.thenRecheck", { signIn: textOf(ABOUT[chosen].signIn) }) : null);
   };
 
   const rowFor = (c: DoctorCheck, pending: boolean): HTMLElement => {

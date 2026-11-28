@@ -20,7 +20,7 @@ import { ownProviders } from "./settings-model.ts";
 import { BACKEND_LABEL, BACKENDS, emptyState, historyView, setupCard, statusView } from "./views.ts";
 import { welcomeView } from "./welcome.ts";
 import { enabledSkills, invocationText, parseInvocation, pinned, skillPath } from "./skills-model.ts";
-import { resolveLanguage, setLanguage, t } from "../i18n.ts";
+import { diy, resolveLanguage, setLanguage, t } from "../i18n.ts";
 
 type View = "chat" | "history" | "settings" | "status" | "welcome";
 
@@ -44,6 +44,7 @@ class Panel {
   private chatEl!: HTMLElement;
   private viewEl!: HTMLElement;
   private setupSlot!: HTMLElement;
+  private paperHintSlot!: HTMLElement;
   private statusBtn!: HTMLButtonElement;
   private accountEl!: HTMLElement;
   private historyBtn!: HTMLButtonElement;
@@ -63,6 +64,11 @@ class Panel {
   /** What decides which agent runs and whether it can (agentKey): a settings change that leaves it alone starts no check and closes no session. */
   private agentKey = "";
   private seenImage: string;
+  private disposed = false;
+  private dismissedPaper: string | null = null;
+  private paperHintGen = 0;
+  private lastHintPaper = "";
+  private lastHintSig = "";
 
   constructor(root: ShadowRoot, host: PanelHost) {
     this.root = root;
@@ -105,6 +111,7 @@ class Panel {
   private build(): void {
     const { root, host } = this;
     this.setupSlot = h("div.setupslot");
+    this.paperHintSlot = h("div.paperhint-slot");
     this.accountEl = h("span.stat__t");
     this.feed = new Feed({
       open: (t) => void this.open(t),
@@ -144,7 +151,7 @@ class Panel {
       loadChoices: async () => { await this.loadCatalog(true); return this.choices(); },
       switchAgent: (id) => this.switchAgent(id),
       hasMessages: () => this.chat.tr.messages.length > 0,
-      onFirstFocus: () => { if (!this.chat.session && !this.chat.starting && !this.health.blockReason()) void this.chat.ensureSession().catch(() => {}); },
+      onFirstFocus: () => { if (this.chat.backend !== "antigravity" && !this.chat.session && !this.chat.starting && !this.health.blockReason()) void this.chat.ensureSession().catch(() => {}); },
       checkSetup: () => this.show("status"),
       onNewChat: () => void this.newChat(),
       contextInfo: () => ({ stats: chatStats(this.chat.tr), showCost: host.getSettings().showUsage, sent: sentLine(this.chat.lastContext), canCompact: !!this.chat.session?.canCompact }),
@@ -163,7 +170,7 @@ class Panel {
       btn(t("common.newChat"), "plus", () => void this.newChat()), this.historyBtn,
       h("span.hd__fill", null, this.titleBtn), this.statusBtn,
       btn(t("settings.title"), "gear", () => this.show(this.view === "settings" ? "chat" : "settings")));
-    this.chatEl = h("div.chat", null, this.feed.el, h("div.dock", null, this.setupSlot, this.composer.el));
+    this.chatEl = h("div.chat", null, this.feed.el, h("div.dock", null, this.setupSlot, this.paperHintSlot, this.composer.el));
     this.viewEl = h("div.viewhost", { hidden: true });
     this.app = h("div.zmc", { dataset: { theme: host.theme(), view: "chat" }, onkeydown: (e: KeyboardEvent) => this.onKey(e) }, hd, h("div.body", null, this.chatEl, this.viewEl));
     this.look = new Look(this.app, host);
@@ -181,6 +188,7 @@ class Panel {
     this.composer.dispose();
     clear(this.root);
     this.emptyShown = null;
+    this.lastHintSig = "";
     this.build();
     this.composer.setText(draft);
     this.refreshChips();
@@ -192,7 +200,7 @@ class Panel {
   // ───────────────────────────── screens ─────────────────────────────
 
   /** `at`: a card to scroll to (the empty state's Edit opens Settings at Skills and prompts). */
-  private show(v: View, at?: string): void {
+  private show(v: View, at?: string, query?: string): void {
     // Until the welcome is finished or skipped it stands in for the chat.
     if (v === "chat" && !this.host.getSettings().welcomed) v = "welcome";
     this.view = v;
@@ -207,7 +215,7 @@ class Panel {
     const back = () => this.show("chat");
     const host = this.host;
     const screen =
-      v === "history" ? historyView(host, { current: () => this.chat.saved?.id ?? null, back, resume: (s) => void this.openSaved(s), deleted: (id) => { if (this.chat.saved?.id === id) void this.newChat(); }, renamed: (s) => this.chat.adoptRename(s.id, s.title) })
+      v === "history" ? historyView(host, { current: () => this.chat.saved?.id ?? null, back, resume: (s) => void this.openSaved(s), deleted: (id) => { if (this.chat.saved?.id === id) void this.newChat(); else this.refreshPaperHint(true); }, renamed: (s) => { this.chat.adoptRename(s.id, s.title); this.refreshPaperHint(true); }, ...(query ? { initialQuery: query } : {}) })
       : v === "welcome" ? welcomeView(host, this.health, { done: () => void this.finishWelcome(), recheck: () => void this.health.refresh(), changed: () => this.onSettings(), openSettings: () => this.show("settings") })
       : v === "status" ? statusView(host, { back, initial: this.health.checks, openSettings: () => this.show("settings"), changed: (c) => this.health.set(c) })
       : settingsView(host, { back, statuses: () => this.health.statuses, refreshStatuses: () => void this.health.refreshStatuses().then(() => this.activeView?.render?.()), changed: () => this.onSettings(), cleared: () => this.onCleared(), look: this.look,
@@ -289,12 +297,13 @@ class Panel {
    * saving: the list would get it back holding only what came after the clear.
    */
   private onCleared(): void {
-    if (!this.chat.saved) return;
+    if (!this.chat.saved) { this.refreshPaperHint(true); return; }
     this.chat.forget();
     void this.chat.reset();
     this.chips.clearAll();
     this.feed.clear();
     this.refreshChips();
+    this.refreshPaperHint(true);
     this.render();
   }
 
@@ -442,7 +451,51 @@ class Panel {
   // ───────────────────────────── the chat ─────────────────────────────
 
   /** Chips already shown in a sent message are left out: they still reach the agent, as a one-line reminder. */
-  private refreshChips(): void { if (this.chat) this.composer.setChips(this.chips.current().filter((c) => !this.chat.isShown(c))); }
+  private refreshChips(): void {
+    if (!this.chat) return;
+    this.composer.setChips(this.chips.current().filter((c) => !this.chat.isShown(c)));
+    this.refreshPaperHint();
+  }
+
+  /** Chat-first light hint: when focused on another paper that has saved chats, offer a 1-line jump without switching away. */
+  private refreshPaperHint(force = false): void {
+    if (!this.paperHintSlot || !this.host.paperInfo) return;
+    const paper = this.host.paperInfo(this.chips.current());
+    const pkey = paper ? `${paper.libraryID}:${paper.itemKey}` : "";
+    if (pkey !== this.lastHintPaper) {
+      this.lastHintPaper = pkey;
+      this.dismissedPaper = null;
+    }
+    const saved = this.chat.saved;
+    const curPaper = saved?.paper ? `${saved.paper.libraryID}:${saved.paper.itemKey}` : "";
+    const sig = `${pkey}\n${saved?.id ?? ""}\n${curPaper}\n${this.dismissedPaper ?? ""}`;
+    if (!force && sig === this.lastHintSig) return;
+    this.lastHintSig = sig;
+    if (!paper || !pkey || pkey === curPaper || this.dismissedPaper === pkey) {
+      clear(this.paperHintSlot);
+      return;
+    }
+    const gen = ++this.paperHintGen;
+    this.host.sessions().then((all) => {
+      if (this.disposed || gen !== this.paperHintGen) return;
+      const matches = all
+        .filter((s) => s.paper && `${s.paper.libraryID}:${s.paper.itemKey}` === pkey && s.id !== this.chat.saved?.id)
+        .sort((a, b) => b.updatedAt - a.updatedAt);
+      const latest = matches[0];
+      if (!latest) { clear(this.paperHintSlot); return; }
+      const latestTitle = latest.title || t("history.untitled");
+      const label = matches.length === 1
+        ? diy(`本篇已有历史对话：${latestTitle}`, `Previous chat for this paper: ${latestTitle}`)
+        : diy(`本篇有 ${matches.length} 条对话 · ${latestTitle}`, `${matches.length} chats for this paper · ${latestTitle}`);
+      setKids(this.paperHintSlot, h("div.paperhint", { role: "region", "aria-label": label },
+        h("button.paperhint__main", { type: "button", title: label, onclick: () => void this.openSaved(latest) },
+          icon("item"), h("span.paperhint__t", null, label)),
+        matches.length > 1
+          ? h("button.paperhint__all", { type: "button", onclick: () => this.show("history", undefined, paper.title) }, diy(`全部 (${matches.length})`, `All (${matches.length})`))
+          : null,
+        h("button.paperhint__x", { type: "button", "aria-label": t("common.dismiss"), title: t("common.dismiss"), onclick: () => { this.dismissedPaper = pkey; this.lastHintSig = ""; clear(this.paperHintSlot); } }, icon("close"))));
+    }, () => {});
+  }
 
   private paintEmpty(): void {
     const s = this.host.getSettings();
@@ -531,10 +584,12 @@ class Panel {
     this.feed.update(c.tr, !c.busy);
     this.composer.setBusy(c.busy);
     this.composer.setContextFill(contextFill(c.tr));
+    this.refreshPaperHint();
     this.feed.setPending(c.sending && c.tr.running === null ? (c.compacting ? t("work.summarising") : c.starting ? t("work.starting", { agent: BACKEND_LABEL[c.backend] }) : t("work.sending")) : null);
   }
 
   private dispose(): void {
+    this.disposed = true;
     void this.chat.dispose();
     for (const d of this.disposers.splice(0)) { try { d(); } catch { /* ignore */ } }
     this.composer.dispose();

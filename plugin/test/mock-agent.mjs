@@ -167,6 +167,7 @@ async function handle(msg) {
       return;
     }
 
+    case "session/resume":
     case "session/load": {
       const sid = params?.sessionId;
       if (!sid || String(sid).startsWith("missing")) return fail(-32002, "Resource not found: session " + sid);
@@ -228,6 +229,9 @@ async function handle(msg) {
       update(params.sessionId, { sessionUpdate: "current_mode_update", currentModeId: params.modeId });
       return reply({});
     }
+
+    case "session/close":
+      return reply({});
 
     case "session/prompt":
       return prompt(id, params);

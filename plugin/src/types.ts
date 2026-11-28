@@ -88,7 +88,7 @@ export type ChatEvent =
 
 // ───────────────────────────── agent/ ─────────────────────────────
 
-export type BuiltinBackendId = "claude-code" | "codex" | "pi" | "opencode";
+export type BuiltinBackendId = "claude-code" | "codex" | "pi" | "opencode" | "antigravity";
 export type BackendId = BuiltinBackendId | "custom";
 export type BackendValues<T> = Record<BuiltinBackendId, T> & Partial<Record<"custom", T>>;
 
@@ -120,8 +120,12 @@ export interface StartOpts {
   cwd: string;
   /** Append to the agent's system prompt (the brief: where it is, how to cite). */
   brief: string;
-  /** Continue a saved conversation (ACP session/load). */
+  /** Continue a saved conversation (ACP session/load or session/resume). */
   resumeSessionId?: string;
+  /** True when the host pre-created a fresh native session id (e.g. Antigravity StartCascade) that has no messages yet. */
+  freshNativeSession?: boolean;
+  /** Initial conversation title, used when preparing a native session before the first prompt. */
+  sessionTitle?: string;
   model?: string;
   /** A permission mode id from the backend's own list (Claude: default | acceptEdits | plan | auto | bypassPermissions; Codex: read-only | workspace-write | agent | agent-full-access). */
   mode?: string;
@@ -371,6 +375,8 @@ export interface SavedSession {
   cwd: string;
   /** The bridge's session id, for session/load. */
   agentSessionId: string;
+  /** Focused paper bound to this conversation for display and grouping in History. */
+  paper?: { libraryID: number; itemKey: string; title: string };
   updatedAt: number;
 }
 
@@ -420,6 +426,8 @@ export interface PanelHost {
   renameSession(sessionId: string, title: string): Promise<void>;
   /** The title of the paper the chips point at (the reader's, else the first item's), clipped for display; null when they name no item. */
   paperTitle(chips: ContextChip[]): string | null;
+  /** Paper identity (`libraryID`, `itemKey`, `title`) resolved from chips, when available. */
+  paperInfo?(chips: ContextChip[]): { libraryID: number; itemKey: string; title: string } | null;
 
   /** Delete every saved chat. */
   clearHistory(): Promise<void>;

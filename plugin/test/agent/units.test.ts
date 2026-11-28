@@ -225,12 +225,13 @@ describe("detect()", () => {
     assert.match(b.reason!, /not signed in/i);
   });
 
-  it("no node: every bridged backend is unavailable with the same explanation; OpenCode needs none", async () => {
+  it("no node: every bridged backend is unavailable with the same explanation; OpenCode and Antigravity need none", async () => {
     const rt = createRuntime({ spawner: hermeticSpawner({ PATH: "/nonexistent" }), bridgeDir: tempDir() });
     const all = await rt.detect();
-    assert.equal(all.length, 4);
-    assert.ok(all.filter((s) => s.id !== "opencode").every((s) => !s.available && /node was not found/.test(s.reason!)));
+    assert.equal(all.length, 5);
+    assert.ok(all.filter((s) => s.id !== "opencode" && s.id !== "antigravity").every((s) => !s.available && /node was not found/.test(s.reason!)));
     assert.match(all.find((s) => s.id === "opencode")!.reason!, /Install OpenCode/);
+    assert.match(all.find((s) => s.id === "antigravity")!.reason!, /Install Antigravity/);
   });
 
   it("an uninstalled bridge needs npm", async () => {

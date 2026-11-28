@@ -33,7 +33,7 @@
 import type { BackendId, BuiltinBackendId, Spawner } from "../types.ts";
 import { dirnameOf, findBinary } from "./env.ts";
 import { shimTarget } from "./windows.ts";
-import { t } from "../i18n.ts";
+import { diy, t } from "../i18n.ts";
 import type { Key } from "../i18n.ts";
 
 export interface BackendSpec {
@@ -41,7 +41,7 @@ export interface BackendSpec {
   label: string;
   /** The CLI the user must have on their login PATH, when the backend needs one. */
   /** `hint`: how to install it, a message key (shown in the user's language). */
-  cli?: { name: string; hint: Key };
+  cli?: { name: string; hint: Key | (() => string) };
   /** How the model is chosen after session/new: a config option, or session/set_model. */
   modelVia: "config_option" | "set_model";
   /** Where the reasoning effort lives: a config option (`effort` / `thought_level`), or a `[level]` suffix on model ids (codex). */
@@ -74,9 +74,13 @@ export interface BridgeSpec extends BackendSpec {
 
 /** A CLI that is itself an ACP agent (`opencode acp`): no bridge to install, no Node needed. */
 export interface NativeSpec extends BackendSpec {
-  cli: { name: string; hint: Key };
+  cli: { name: string; hint: Key | (() => string) };
   /** The arguments that make the CLI serve ACP over stdio. */
   acpArgs: string[];
+  /** Override ACP resume method when the native CLI uses `session/resume` instead of `session/load`. */
+  resumeVia?: "session/resume";
+  /** Ask the agent to close its session before terminating the process. */
+  closeSession?: boolean;
   resume: (sessionId: string) => string;
 }
 
@@ -89,10 +93,10 @@ const CUSTOM: BackendSpec = {
   apiKeyVars: [], permissionModes: true, briefVia: "first-prompt", claudeMeta: false, compacts: false,
 };
 
-/** The backends run through an npm bridge; OpenCode is its own ACP agent. */
-export type BridgedBackendId = Exclude<BuiltinBackendId, "opencode">;
+/** The backends run through an npm bridge; OpenCode and Antigravity are their own ACP agents. */
+export type BridgedBackendId = Exclude<BuiltinBackendId, "opencode" | "antigravity">;
 
-export const BACKENDS: Record<BridgedBackendId, BridgeSpec> & Record<"opencode", NativeSpec> = {
+export const BACKENDS: Record<BridgedBackendId, BridgeSpec> & Record<"opencode" | "antigravity", NativeSpec> = {
   "claude-code": {
     id: "claude-code",
     label: "Claude Code",
@@ -154,9 +158,25 @@ export const BACKENDS: Record<BridgedBackendId, BridgeSpec> & Record<"opencode",
     titlesViaList: { placeholder: /^New session - / },
     resume: (id) => `opencode --session ${id}`,
   },
+  antigravity: {
+    id: "antigravity",
+    label: "Antigravity",
+    acpArgs: ["acp", "--app-data-dir", "antigravity"],
+    cli: { name: "agy", hint: () => diy("请安装 Antigravity CLI，然后运行 `agy acp --login`。", "Install Antigravity CLI, then run `agy acp --login`.") },
+    resumeVia: "session/resume",
+    closeSession: true,
+    modelVia: "config_option",
+    effortVia: "config_option",
+    apiKeyVars: ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+    permissionModes: true,
+    briefVia: "first-prompt",
+    claudeMeta: false,
+    compacts: false,
+    resume: (id) => `agy --conversation ${id}`,
+  },
 };
 
-export const BACKEND_IDS: BuiltinBackendId[] = ["claude-code", "codex", "pi", "opencode"];
+export const BACKEND_IDS: BuiltinBackendId[] = ["claude-code", "codex", "pi", "opencode", "antigravity"];
 
 export function backendOf(id: BackendId): BackendSpec {
   if (id === "custom") return CUSTOM;

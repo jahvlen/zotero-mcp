@@ -13,7 +13,18 @@ import { openTarget } from "./open.ts";
 import { chipForHit, search } from "./search.ts";
 import { createGeckoSpawner } from "./spawn-gecko.ts";
 import { createSettingsHost } from "./settings-host.ts";
+import { attachAntigravityTitlePull, deleteAntigravitySession, prepareAntigravitySession, renameAntigravitySession } from "./antigravity.ts";
 import { t } from "../i18n.ts";
+
+const AGY_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function antigravityConversationsDir(): string | null {
+  try {
+    const forced = Services.env.get("ZOTERO_AGENT_GEMINI_DIR");
+    const base = forced || PathUtils.join(Services.dirsvc.get("Home", Ci.nsIFile).path, ".gemini");
+    return PathUtils.join(base, "antigravity", "conversations");
+  } catch { return null; }
+}
 
 export interface HostBundle {
   host: PanelHost;
@@ -69,7 +80,22 @@ export function createHost(opts: { id: string; version: string; win: any; dataDi
     },
     async start(o) {
       const cli = await findCli(spawner, await spawner.baseEnv());
-      const session = await base.start(cli ? { ...o, path: [dirnameOf(cli), ...(o.path ?? [])] } : o);
+      let start = o;
+      if (o.backend === "antigravity" && !o.ephemeral && !o.locked) {
+        try {
+          const synced = await prepareAntigravitySession(spawner, {
+            cwd: o.cwd,
+            ...(o.resumeSessionId ? { agentSessionId: o.resumeSessionId } : {}),
+            ...(o.sessionTitle ? { title: o.sessionTitle } : {}),
+            projectName: "Zotero-Agent",
+          });
+          start = { ...o, resumeSessionId: synced.agentSessionId, freshNativeSession: synced.freshNativeSession };
+        } catch (e) {
+          Zotero.logError(e);
+        }
+      }
+      const session = await base.start(cli ? { ...start, path: [dirnameOf(cli), ...(start.path ?? [])] } : start);
+      if (o.backend === "antigravity" && !o.ephemeral && !o.locked && !o.sessionTitle) attachAntigravityTitlePull(spawner, win, session);
       // A chat's session has just said what the backend offers.
       if (!o.locked && !o.ephemeral) void remember(o.backend, catalogOf(session, o, known.get(o.backend))).catch((e) => Zotero.logError(e));
       return session;
@@ -117,18 +143,55 @@ export function createHost(opts: { id: string; version: string; win: any; dataDi
     async setSettings(patch) { await sh.host.setSettings(patch); context.refresh(); },
     async resetSettings() { await sh.host.resetSettings(); context.refresh(); },
 
-    sessions: () => store.sessions(),
+    async sessions() {
+      const list = await store.sessions();
+      const convDir = antigravityConversationsDir();
+      if (!convDir || !list.some((s) => s.backend === "antigravity" && AGY_UUID.test(s.agentSessionId))) return list;
+      try {
+        if (!(await IOUtils.exists(convDir))) return list;
+        const children: string[] = await IOUtils.getChildren(convDir);
+        const dbs = new Set(children.map((p) => PathUtils.filename(p)).filter((n) => n.endsWith(".db")));
+        // Never wipe history if the conversations folder is empty (e.g. profile synced to another machine).
+        if (!dbs.size) return list;
+        const kept = [];
+        for (const s of list) {
+          if (s.backend === "antigravity" && AGY_UUID.test(s.agentSessionId) && !dbs.has(`${s.agentSessionId}.db`)) {
+            await store.deleteSession(s.id).catch(() => {});
+            continue;
+          }
+          kept.push(s);
+        }
+        return kept;
+      } catch {
+        return list;
+      }
+    },
     loadEvents: (id) => store.loadEvents(id),
     appendEvent: (s, ev) => store.appendEvent(s, ev),
-    deleteSession: (id) => store.deleteSession(id),
-    renameSession: (id, title) => store.renameSession(id, title),
+    async deleteSession(id) {
+      const target = (await store.sessions()).find((s) => s.id === id);
+      await store.deleteSession(id);
+      if (target?.backend === "antigravity" && AGY_UUID.test(target.agentSessionId)) {
+        void deleteAntigravitySession(spawner, { agentSessionId: target.agentSessionId }).catch((e) => Zotero.logError(e));
+      }
+    },
+    async renameSession(id, title) {
+      await store.renameSession(id, title);
+      const target = (await store.sessions()).find((s) => s.id === id);
+      if (target?.backend === "antigravity" && target.agentSessionId) {
+        void renameAntigravitySession(spawner, { agentSessionId: target.agentSessionId, title }).catch((e) => Zotero.logError(e));
+      }
+    },
     paperTitle(chips: ContextChip[]): string | null {
+      return host.paperInfo?.(chips)?.title ?? null;
+    },
+    paperInfo(chips: ContextChip[]): { libraryID: number; itemKey: string; title: string } | null {
       // The same resolution describe.ts gives the <zotero-context> block: the open reader's paper, else the first item chip.
       const ref = chips.find((c) => c.kind === "reader" && c.ref.itemKey)?.ref ?? chips.find((c) => c.kind === "item" && c.ref.itemKey)?.ref;
       if (!ref?.itemKey) return null;
       const item = Zotero.Items.getByLibraryAndKey(ref.libraryID, ref.itemKey);
       const title = item ? stripBidi(String(item.getDisplayTitle() ?? "")) : "";
-      return title || null;
+      return title ? { libraryID: ref.libraryID, itemKey: ref.itemKey, title } : null;
     },
     async saveFile(name, data, mime) {
       const fp = Cc["@mozilla.org/filepicker;1"].createInstance(Ci.nsIFilePicker);

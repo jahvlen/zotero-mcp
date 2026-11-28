@@ -115,6 +115,7 @@ export class Chat {
           ...(set.effort[b] ? { effort: set.effort[b] } : {}),
           ...(!ownProviders(b) ? { auth: set.auth[b] } : {}),
           ...(resumeSessionId ? { resumeSessionId } : {}),
+          ...(this.saved?.title && (this.saved.titleLocked || this.saved.titleSource === "paper" || this.saved.titleSource === "question") ? { sessionTitle: this.saved.title } : {}),
         });
       };
       let set = host.getSettings();
@@ -187,8 +188,12 @@ export class Chat {
       // here (it arrives during the turn), so agent falls to the focused paper, then the question. The source is
       // snapshotted onto the chat: changing the setting later never re-rules an existing conversation.
       const titleSource = set.titleSource;
-      const paper = titleSource === "question" ? null : host.paperTitle(used);
-      this.saved = { id: nextId("s") + Date.now().toString(36), title: paper ? clip(paper, 80) : clip(text, 60), titleSource, backend: set.backend, cwd: this.resume?.cwd ?? "", agentSessionId: this.resume?.agentSessionId ?? "", updatedAt: Date.now() };
+      const paperInfo = host.paperInfo?.(used) ?? null;
+      const paper = titleSource === "question" ? null : (paperInfo?.title ?? host.paperTitle(used));
+      this.saved = { id: nextId("s") + Date.now().toString(36), title: paper ? clip(paper, 80) : clip(text, 60), titleSource, backend: set.backend, cwd: this.resume?.cwd ?? "", agentSessionId: this.resume?.agentSessionId ?? "", ...(paperInfo ? { paper: paperInfo } : {}), updatedAt: Date.now() };
+    } else if (!this.saved.paper) {
+      const paperInfo = host.paperInfo?.(used) ?? null;
+      if (paperInfo) this.saved = { ...this.saved, paper: paperInfo };
     }
     this.sending = true;
     const run = (this.run = {});
@@ -219,7 +224,7 @@ export class Chat {
       const said = await this.d.expand(text, this.cwd);
       if (!mine()) return;
       await sess.prompt({
-        text: [ctx.text, said].filter(Boolean).join("\n\n"),
+        text: (sess.backend === "antigravity" ? [said, ctx.text] : [ctx.text, said]).filter(Boolean).join("\n\n"),
         ...(sess.supportsImages && ctx.images.length ? { images: ctx.images } : {}),
       });
     } catch (e) {

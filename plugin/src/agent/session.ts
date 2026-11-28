@@ -310,8 +310,9 @@ export class AcpAgentSession implements AgentSession {
       if (opts.resumeSessionId) {
         // Replayed history arrives as session/update notifications before this resolves; no turn is
         // running, so none of it is emitted.
+        const resumeMethod = "resumeVia" in spec && typeof spec.resumeVia === "string" ? spec.resumeVia : "session/load";
         try {
-          res = asObj(await client.request("session/load", { sessionId: opts.resumeSessionId, cwd: opts.cwd, mcpServers: [], ...meta })) ?? {};
+          res = asObj(await client.request(resumeMethod, { sessionId: opts.resumeSessionId, cwd: opts.cwd, mcpServers: [], ...meta })) ?? {};
         } catch (e) {
           // The agent answered, and the answer is no (it pruned the session, or loads none): not a dead bridge or a timeout.
           throw e instanceof JsonRpcError ? new ResumeError(e.message) : e;
@@ -323,10 +324,11 @@ export class AcpAgentSession implements AgentSession {
         if (!id) throw new Error("the agent did not return a sessionId from session/new");
         sessionId = id;
       }
-      const session = new AcpAgentSession(client, spec, sessionId, init, readCatalog(res, spec), spec.briefVia === "first-prompt" && !opts.resumeSessionId ? opts.brief : undefined);
+      const isFresh = !opts.resumeSessionId || !!opts.freshNativeSession;
+      const session = new AcpAgentSession(client, spec, sessionId, init, readCatalog(res, spec), spec.briefVia === "first-prompt" && isFresh ? opts.brief : undefined);
       session.#banner = str(asObj(asObj(res["_meta"])?.["piAcp"])?.["startupInfo"]);
       // A resumed session reports the model it had, not the agent's default.
-      if (!opts.resumeSessionId) session.#defaultModel = session.currentModel();
+      if (isFresh) session.#defaultModel = session.currentModel();
       if (opts.model && opts.model !== session.currentModel()) {
         // A model this bridge does not know must not make the chat unusable: keep its default.
         await session.setModel(opts.model).catch(() => undefined);
@@ -502,7 +504,9 @@ export class AcpAgentSession implements AgentSession {
     this.#cancelled = false;
     this.#emit({ t: "turn_start", turn: turn.id });
 
-    const text = this.#firstPromptBrief === undefined ? input.text : withBrief(this.#firstPromptBrief, input.text);
+    const text = this.#firstPromptBrief === undefined ? input.text
+      : this.backend === "antigravity" ? `${input.text}\n\n<zotero-panel-brief>\n${this.#firstPromptBrief}\n</zotero-panel-brief>`
+      : withBrief(this.#firstPromptBrief, input.text);
     this.#firstPromptBrief = undefined;
     const blocks: Obj[] = [{ type: "text", text }];
     for (const img of input.images ?? []) blocks.push({ type: "image", data: img.data, mimeType: img.mime });
@@ -632,8 +636,12 @@ export class AcpAgentSession implements AgentSession {
   }
 
   async close(): Promise<void> {
+    if (this.#closed) return;
     this.#closed = true;
     this.#cancelPending();
+    if ("closeSession" in this.#spec && this.#spec.closeSession) {
+      await this.#client.request("session/close", { sessionId: this.sessionId }, 5000).catch(() => {});
+    }
     await this.#client.close();
   }
 

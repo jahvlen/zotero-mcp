@@ -36,6 +36,9 @@ export function setLanguage(id: string): boolean {
 
 export const language = (): string => current;
 
+/** Minimal zh/en text for custom DIY strings so upstream locale catalogs stay untouched. */
+export const diy = (zh: string, enText: string): string => (current.startsWith("zh") ? zh : enText);
+
 /** The message for `key` in `lang` (the language in force by default), with `{var}`s filled in and the plural form for `vars.n`. */
 export function t(key: Key, vars?: Vars, lang = current): string {
   let m: Msg = CATALOGS[lang]?.[key] ?? en[key];

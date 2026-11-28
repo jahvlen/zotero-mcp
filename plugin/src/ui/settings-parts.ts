@@ -4,7 +4,7 @@ import { append, env, h } from "./dom.ts";
 import type { Kid } from "./dom.ts";
 import { t } from "../i18n.ts";
 
-export interface Opt { id: string; label: string; disabled?: boolean; title?: string }
+export interface Opt { id: string; label: string; disabled?: boolean; title?: string; dot?: "ok" | "bad" }
 
 export function seg(name: string, options: Opt[], value: string, onPick: (id: string) => void): HTMLElement {
   const el = h("div.seg", { role: "radiogroup", "aria-label": name });
@@ -19,7 +19,7 @@ export function seg(name: string, options: Opt[], value: string, onPick: (id: st
       const n = live[(i + (e.key === "ArrowRight" ? 1 : live.length - 1)) % live.length];
       if (n) onPick(n.id);
     },
-  }, o.label)));
+  }, o.dot ? h(`span.seg__dot.seg__dot--${o.dot}`, { "aria-hidden": "true" }) : null, o.label)));
   return el;
 }
 

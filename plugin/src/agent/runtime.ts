@@ -9,6 +9,9 @@ import { ensureBridge, locateBridge, locateBundledCodex, systemCodexForChats } f
 import { bridgeEnv, dirnameOf, findBinary, nodeEval, stripApiKeys, withPathFirst } from "./env.ts";
 import { AcpAgentSession } from "./session.ts";
 import { t } from "../i18n.ts";
+import type { Key } from "../i18n.ts";
+
+const hintOf = (h: Key | (() => string)): string => (typeof h === "function" ? h() : t(h));
 
 export interface RuntimeOpts {
   spawner: Spawner;
@@ -52,7 +55,7 @@ async function lockedEnv(spawner: Spawner, env: Record<string, string>, spec: Ba
   if (spec.id === "opencode") return { OPENCODE_CONFIG_CONTENT: OPENCODE_LOCKED, OPENCODE_DISABLE_CLAUDE_CODE: "1" };
   if (spawner.windows) throw new Error(t("agent.piWindows"));
   const pi = await findCli(spawner, env, spec);
-  if (!pi) throw new Error(t(spec.cli!.hint));
+  if (!pi) throw new Error(hintOf(spec.cli!.hint));
   const script = `${cwd}/pi-locked.sh`;
   const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
   const body = `#!/bin/sh\nexec ${q(pi)} --no-tools --no-extensions --no-skills --no-prompt-templates --no-context-files --no-session "$@"\n`;
@@ -133,11 +136,11 @@ export function createRuntime(opts: RuntimeOpts): AgentRuntime {
         const base = { id, label: spec.label };
         if (isNative(spec)) {
           // Nothing to install, and no login that says more than "can chat" (probeLogin): found is ready.
-          return (await findCli(spawner, env, spec)) ? { ...base, available: true } : { ...base, available: false, reason: t(spec.cli.hint) };
+          return (await findCli(spawner, env, spec)) ? { ...base, available: true } : { ...base, available: false, reason: hintOf(spec.cli.hint) };
         }
         if (!node) return { ...base, available: false, reason: nodeMissing() };
         const cli = await findCli(spawner, env, spec);
-        if (spec.cli && !cli) return { ...base, available: false, reason: t(spec.cli.hint) };
+        if (spec.cli && !cli) return { ...base, available: false, reason: hintOf(spec.cli.hint) };
         const installed = await locateBridge(spawner, nodeEnv, node, bridgeDir, spec).catch(() => null);
         if (!installed && !npm) return { ...base, available: false, reason: t("agent.npmMissing", { agent: spec.label }) };
         // The Codex chats run is the one asked. That is the user's own when it is at least as new as the bridge's
@@ -154,7 +157,7 @@ export function createRuntime(opts: RuntimeOpts): AgentRuntime {
           const system = await probeLogin(spawner, env, id, cli);
           if (!bundled || system.loggedIn === true || !login.reason) login = system;
         }
-        if (login.loggedIn === false) return { ...base, available: false, reason: login.reason ?? `${t("agent.notSignedIn", { agent: spec.label })} ${spec.cli ? t(spec.cli.hint) : ""}`.trim() };
+        if (login.loggedIn === false) return { ...base, available: false, reason: login.reason ?? `${t("agent.notSignedIn", { agent: spec.label })} ${spec.cli ? hintOf(spec.cli.hint) : ""}`.trim() };
         return { ...base, available: true, ...(login.account ? { account: login.account } : {}) };
       }),
     );
@@ -210,9 +213,12 @@ export function createRuntime(opts: RuntimeOpts): AgentRuntime {
       const timeout = opts.initTimeoutMs !== undefined ? { initTimeoutMs: opts.initTimeoutMs } : {};
       if (isNative(spec)) {
         const cli = await findCli(spawner, env, spec);
-        if (!cli) throw new Error(t(spec.cli.hint));
+        if (!cli) throw new Error(hintOf(spec.cli.hint));
         const extra = { ...start.env, ...(start.locked ? await lockedEnv(spawner, env, spec, start) : {}) };
-        const client = await AcpClient.spawn({ spawner, command: cli, args: spec.acpArgs, cwd: start.cwd, env: bridgeEnv(env, { extra }), ...timeout });
+        const args = spec.id === "antigravity" && (start.locked || start.ephemeral)
+          ? ["acp", "--app-data-dir", "antigravity-cli", ...(start.locked ? ["--sandbox"] : [])]
+          : spec.acpArgs;
+        const client = await AcpClient.spawn({ spawner, command: cli, args, cwd: start.cwd, env: bridgeEnv(env, { extra }), ...timeout });
         return AcpAgentSession.open(client, spec, start);
       }
       const node = await resolveNode(env);

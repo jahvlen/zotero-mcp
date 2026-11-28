@@ -4,13 +4,13 @@ import type { BackendId, DoctorCheck, PanelHost, SavedSession } from "../types.t
 import { cleanTitle, copyText, dayGroup, env, errMessage, h, icon, isMac, relTime, setKids, slotLabel, svg } from "./dom.ts";
 import { shortPath } from "./settings-model.ts";
 import { skillLabel } from "./skills-model.ts";
-import { t } from "../i18n.ts";
+import { diy, t } from "../i18n.ts";
 import type { Key } from "../i18n.ts";
 import type { Pinned } from "./skills-model.ts";
 
 // Product names stay as they are; "Custom" is a word, so it is looked up each time it is drawn.
-export const BACKEND_LABEL: Record<BackendId, string> = { "claude-code": "Claude Code", codex: "Codex", pi: "pi", opencode: "OpenCode", get custom() { return t("agent.custom.tab"); } };
-export const BACKENDS: BackendId[] = ["claude-code", "codex", "pi", "opencode", "custom"];
+export const BACKEND_LABEL: Record<BackendId, string> = { "claude-code": "Claude Code", codex: "Codex", pi: "pi", opencode: "OpenCode", antigravity: "Antigravity", get custom() { return t("agent.custom.tab"); } };
+export const BACKENDS: BackendId[] = ["claude-code", "codex", "pi", "opencode", "antigravity"];
 
 /**
  * The logo (assets/logo.svg): a hollow square chat box with a small tail, and a red Z in it (--brand: the accent setting never recolours it). It follows the theme. The parts
@@ -109,14 +109,43 @@ export function frame(title: string, back: () => void, ...body: (HTMLElement | n
 
 // ───────────────────────────── history ─────────────────────────────
 
-export function historyView(host: PanelHost, o: { current(): string | null; back(): void; resume(s: SavedSession): void; deleted(id: string): void; renamed?(s: SavedSession): void }): { el: HTMLElement; refresh(): void } {
+export function historyView(host: PanelHost, o: { current(): string | null; back(): void; resume(s: SavedSession): void; deleted(id: string): void; renamed?(s: SavedSession): void; initialQuery?: string }): { el: HTMLElement; refresh(): void } {
   const list = h("div.hist__list");
-  const q = h("input.input", { type: "search", placeholder: t("history.search"), "aria-label": t("history.search") }) as HTMLInputElement;
+  const searchLabel = diy("搜索标题、论文或对话内容", "Search title, paper, or content");
+  const q = h("input.input", { type: "search", placeholder: searchLabel, "aria-label": searchLabel, ...(o.initialQuery ? { value: o.initialQuery } : {}) }) as HTMLInputElement;
+  const groupBy = h("select.input.input--sm.hist__mode", { "aria-label": diy("按日期", "By date"), onchange: () => paint() },
+    h("option", { value: "date" }, diy("按日期", "By date")),
+    h("option", { value: "paper" }, diy("按论文", "By paper"))) as HTMLSelectElement;
   let all: SavedSession[] | null = null;
   let confirming: string | null = null;
   let renaming: string | null = null;
   let renameDraft = "";
   let copied: string | null = null;
+  const textCache = new Map<string, { updatedAt: number; text: string }>();
+  const loadingText = new Set<string>();
+  let disposed = false;
+
+  const warmSearchText = (sessions: SavedSession[]) => {
+    for (const s of sessions) {
+      const hit = textCache.get(s.id);
+      if ((hit && hit.updatedAt === s.updatedAt) || loadingText.has(s.id)) continue;
+      loadingText.add(s.id);
+      host.loadEvents(s.id).then((evs) => {
+        const parts: string[] = [];
+        for (const ev of evs) {
+          if (ev.t === "user") {
+            parts.push(ev.text);
+            for (const c of ev.chips) parts.push(c.label, c.text ?? "");
+          } else if (ev.t === "text") {
+            parts.push(ev.delta);
+          }
+        }
+        textCache.set(s.id, { updatedAt: s.updatedAt, text: parts.join("\n").toLowerCase() });
+        loadingText.delete(s.id);
+        if (!disposed && q.value.trim()) paint();
+      }, () => { loadingText.delete(s.id); });
+    }
+  };
 
   const copyCmd = async (s: SavedSession, cmd: string) => {
     if (!(await copyText(cmd))) return;
@@ -143,22 +172,37 @@ export function historyView(host: PanelHost, o: { current(): string | null; back
   };
 
   const skeleton = () => setKids(list, [0, 1, 2, 3].map(() => h("div.sk.sk--row")));
+  const matches = (s: SavedSession, needle: string): boolean => {
+    if (!needle) return true;
+    const label = BACKEND_LABEL[s.backend] ?? s.backend;
+    if ([s.title, s.paper?.title, s.cwd, label].some((v) => v?.toLowerCase().includes(needle))) return true;
+    const cached = textCache.get(s.id);
+    return !!cached && cached.text.includes(needle);
+  };
+  const paperGroupKey = (s: SavedSession) => s.paper ? `${s.paper.libraryID}:${s.paper.itemKey}` : "";
   const paint = () => {
     if (!all) return;
     const needle = q.value.trim().toLowerCase();
-    const rows = all.filter((s) => !needle || s.title.toLowerCase().includes(needle)).sort((a, b) => b.updatedAt - a.updatedAt);
-    if (!rows.length) {
+    if (needle) warmSearchText(all);
+    const rows = all.filter((s) => matches(s, needle)).sort((a, b) => b.updatedAt - a.updatedAt);
+    const ordered = groupBy.value === "paper"
+      ? [...new Set(rows.map(paperGroupKey))].flatMap((k) => rows.filter((s) => paperGroupKey(s) === k))
+      : rows;
+    if (!ordered.length) {
       setKids(list, h("div.vempty", null, icon("history"),
         h("div.vempty__t", null, needle ? t("history.noMatch") : t("history.none")),
         h("div.vempty__d", null, needle ? t("history.noMatchHint") : t("history.noneHint"))));
       return;
     }
     const out: HTMLElement[] = [];
-    if (rows.some((s) => host.resumeCommand(s))) out.push(h("p.hist__note", null, icon("terminal"), t("history.terminalNote")));
+    if (ordered.some((s) => host.resumeCommand(s))) out.push(h("p.hist__note", null, icon("terminal"), t("history.terminalNote")));
     let group = "";
-    for (const s of rows) {
-      const g = dayGroup(s.updatedAt);
-      if (g !== group) { group = g; out.push(h("div.hist__group", null, g)); }
+    for (const s of ordered) {
+      const g = groupBy.value === "paper" ? paperGroupKey(s) || "__general__" : dayGroup(s.updatedAt);
+      if (g !== group) {
+        group = g;
+        out.push(h("div.hist__group", null, groupBy.value === "paper" ? (s.paper?.title || diy("通用对话", "General conversations")) : g));
+      }
       const isCur = o.current() === s.id;
       if (confirming === s.id) {
         out.push(h("div.hrow.hrow--confirm", { role: "group", "aria-label": t("history.deleteAsk", { title: s.title }) },
@@ -186,6 +230,7 @@ export function historyView(host: PanelHost, o: { current(): string | null; back
       out.push(h(`div.hrow${isCur ? ".hrow--on" : ""}`, null,
         h("button.hrow__main", { type: "button", onclick: () => o.resume(s), ...(isCur ? { "aria-current": "true" } : {}) },
           h("span.hrow__t", null, s.title || t("history.untitled")),
+          s.paper?.title ? h("span.hrow__p", { title: s.paper.title }, icon("item"), h("span", null, s.paper.title)) : null,
           h("span.hrow__m", null, `${BACKEND_LABEL[s.backend] ?? s.backend} · ${relTime(s.updatedAt)}`),
           s.cwd ? h("span.hrow__f", { title: s.cwd }, icon("folder"), h("span", null, shortPath(s.cwd, 30))) : null),
         cmd ? h(`button.${done ? "lnk.hrow__copied" : "iconbtn.iconbtn.iconbtn--sm.hrow__cmd"}`, { type: "button", title: t("history.copyCmd"), "aria-label": done ? t("common.copied") : t("history.copyCmdFor", { title: s.title || t("history.chat") }), onclick: () => void copyCmd(s, cmd) }, icon(done ? "check" : "terminal"), done ? t("common.copied") : null) : null,
@@ -209,7 +254,7 @@ export function historyView(host: PanelHost, o: { current(): string | null; back
     });
   };
   q.addEventListener("input", paint);
-  const el = frame(t("history.title"), o.back, h("div.hist__search", null, q), list);
+  const el = frame(t("history.title"), () => { disposed = true; o.back(); }, h("div.hist__search", null, q, groupBy), list);
   return { el, refresh };
 }
 

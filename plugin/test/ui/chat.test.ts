@@ -21,6 +21,7 @@ after(async () => {
 
 interface Rig {
   chat: Chat;
+  host: PanelHost;
   /** Save a settings change, as the settings screen does: the host hands out a new object after it. */
   set(patch: Partial<PanelSettings>): void;
   /** Everything saved, per chat id, in order. */
@@ -63,7 +64,7 @@ function rig(): Rig {
     expand: async (text) => text,
   });
   chats.push(chat);
-  return { chat, set: (patch) => { settings = { ...settings, ...patch }; }, saved, starts, hold() { let open!: () => void; gate = new Promise((r) => { open = r; }); return open; } };
+  return { chat, host, set: (patch) => { settings = { ...settings, ...patch }; }, saved, starts, hold() { let open!: () => void; gate = new Promise((r) => { open = r; }); return open; } };
 }
 
 const notices = (events: readonly ChatEvent[], level: string) => events.filter((e) => e.t === "notice" && e.level === level);
@@ -195,5 +196,14 @@ describe("history cleared with a chat open", () => {
     await new Promise((r) => setTimeout(r, 700)); // past the saver's own delay
     assert.equal(saved.get(id)!.length, before, "nothing is written after the clear");
     assert.equal(chat.saved, null);
+  });
+});
+
+describe("paper binding on SavedSession", () => {
+  it("records focused paper info when the host provides paperInfo()", async () => {
+    const { chat, host } = rig();
+    host.paperInfo = () => ({ libraryID: 1, itemKey: "BM2004AB", title: "Are Emily and Greg More Employable" });
+    await chat.send("Summarize this", [{ id: "reader:BM2004AB", kind: "reader", label: "Bertrand 2004", auto: true, pinned: false, ref: { libraryID: 1, itemKey: "BM2004AB" } }]);
+    assert.deepEqual(chat.saved?.paper, { libraryID: 1, itemKey: "BM2004AB", title: "Are Emily and Greg More Employable" });
   });
 });
