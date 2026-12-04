@@ -431,7 +431,7 @@ describe("model, mode and brief", () => {
     const { events } = collect(session);
     await session.prompt({ text: "SCENARIO:brief" });
     const first = textOf(events);
-    assert.match(first, /^brief=none\|prompt=<zotero-panel-brief>\nBRIEF: you are in a Zotero panel\n<\/zotero-panel-brief>\n\nSCENARIO:brief$/);
+    assert.match(first, /^brief=none\|prompt=SCENARIO:brief\n\n<zotero-panel-brief>\nBRIEF: you are in a Zotero panel\n<\/zotero-panel-brief>$/);
     events.length = 0;
     await session.prompt({ text: "SCENARIO:brief" });
     assert.equal(textOf(events), "brief=none|prompt=SCENARIO:brief");

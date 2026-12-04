@@ -521,7 +521,7 @@ export class AcpAgentSession implements AgentSession {
     this.#emit({ t: "turn_start", turn: turn.id });
 
     const text = this.#firstPromptBrief === undefined ? input.text
-      : this.backend === "antigravity" ? `${input.text}\n\n<zotero-panel-brief>\n${this.#firstPromptBrief}\n</zotero-panel-brief>`
+      : this.backend === "antigravity" || this.backend === "codex" ? `${input.text}\n\n<zotero-panel-brief>\n${this.#firstPromptBrief}\n</zotero-panel-brief>`
       : withBrief(this.#firstPromptBrief, input.text);
     this.#firstPromptBrief = undefined;
     const blocks: Obj[] = [{ type: "text", text }];

@@ -224,7 +224,7 @@ export class Chat {
       const said = await this.d.expand(text, this.cwd);
       if (!mine()) return;
       await sess.prompt({
-        text: (sess.backend === "antigravity" ? [said, ctx.text] : [ctx.text, said]).filter(Boolean).join("\n\n"),
+        text: (sess.backend === "antigravity" || sess.backend === "codex" ? [said, ctx.text] : [ctx.text, said]).filter(Boolean).join("\n\n"),
         ...(sess.supportsImages && ctx.images.length ? { images: ctx.images } : {}),
       });
     } catch (e) {
