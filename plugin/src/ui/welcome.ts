@@ -61,7 +61,9 @@ export function welcomeView(host: PanelHost, health: Health, o: Handlers): { el:
       return h(`button.wcard${on ? ".wcard--on" : ""}`, { type: "button", role: "radio", "aria-checked": String(on), onclick: () => void pick(id) },
         h("span.wcard__dot", { "aria-hidden": "true" }),
         h("span.wcard__tx", null, h("span.wcard__t", null, BACKEND_LABEL[id]), h("span.wcard__d", null, textOf(ABOUT[id].sub))),
-        h(`span.wcard__st${s?.available ? ".wcard__st--ok" : ""}`, { title: s?.reason ?? "" }, h("span.wcard__led"), s?.available ? s.account || t("welcome.ready") : s?.reason ?? t("welcome.notSetUp")));
+        h(`span.wcard__st${s?.available ? ".wcard__st--ok" : ""}`, { title: s?.reason ?? "" },
+          h("span.wcard__led"),
+          h("span.wcard__stl", null, s?.available ? s.account || t("welcome.ready") : s?.reason ?? t("welcome.notSetUp"))));
     }));
     const cur = status(chosen);
     setKids(hint, cur && !cur.available ? t("welcome.thenRecheck", { signIn: textOf(ABOUT[chosen].signIn) }) : null);
